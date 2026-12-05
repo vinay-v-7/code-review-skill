@@ -1,0 +1,6 @@
+# Codex skill metadata (optional; other tools ignore this file).
+# Spec: https://learn.chatgpt.com/docs/build-skills
+interface:
+  display_name: "Thermo Review"
+  short_description: "Strict maintainability review by default; correctness and security on request"
+  default_prompt: "$thermo-review review my branch"

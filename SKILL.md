@@ -1,285 +1,100 @@
 ---
-name: code-review
-description: Review code changes for maintainability, bugs, and security. Default is an extremely strict maintainability pass (code judo, abstractions, spaghetti growth, 1k-line rule). Use for code review, review my PR, review changes, thermonuclear review, deep code quality audit, bugbot, security review, or full/comprehensive review when bugs or security are requested explicitly.
+name: thermo-review
+description: Strict code review of a branch, PR or uncommitted diff. Default is an uncompromising maintainability pass ("code judo" simplifications, abstraction quality, spaghetti-branch growth, files pushed past 1,000 lines); on request it adds a correctness and security audit (bugs, breaking changes, devex breaks, feature-flag leaks, vulnerabilities) or runs both as a full review. Use for "review my PR/branch/changes", "thermo review", "thermonuclear review", "deep code quality audit", "security review of this diff", "find bugs in this branch", or "full review".
+license: MIT
+metadata:
+  version: "2.0.0"
 ---
 
-# Code Review
+# Thermo Review
 
-Unified code review orchestrator. **Default: maintainability-only** with an uncompromising bar. Launch subagents only when the user asks for bugs, security, or a full review.
+A strict, review-only pass over a diff. **Default: maintainability only**, with a bar that does not bend. A correctness and security pass runs only when the user asks for bugs, security, or a full review.
 
-Do not soften the maintainability pass to make room for other findings. When multiple passes run, report each pillar separately and apply the maintainability approval bar in full.
+Paths below are relative to the folder containing this SKILL.md.
 
-## Choose review mode
+Never soften the maintainability pass to make room for other findings. When several passes run, report each separately and apply the maintainability approval bar in full.
 
-| User intent | Mode | What runs |
-|-------------|------|-----------|
-| "review", "code review", "review PR/branch/changes" (no qualifier) | **Maintainability** (default) | Inline maintainability pass only |
-| "maintainability", "thermonuclear", "code quality audit" | **Maintainability** | Inline maintainability pass only |
-| "security", "security review", `/review-security` | **Security** | Security subagent only |
-| "bugs", "bugbot", `/review-bugbot` | **Bugs** | Bugbot subagent only |
-| "full", "complete", "comprehensive", "all", "everything" | **Full** | Security → Bugs → Maintainability |
+**Review only.** Do not edit files, commit, push, or post comments unless the user asks. Reading PR discussion with `gh` / `glab` is fine; writing to it is not.
 
-If ambiguous, default to **Maintainability**. Do not ask unless the user explicitly wants to choose between Bugbot and Security without maintainability (use the table above).
+## 1. Choose the mode
 
-## Resolve review scope (all modes)
+| The user says | Mode | Passes |
+|---|---|---|
+| "review", "code review", "review my PR / branch / changes" (no qualifier) | **Maintainability** (default) | M |
+| "maintainability", "thermo", "thermonuclear", "code quality audit" | **Maintainability** | M |
+| "security", "security review", "vulnerabilities" | **Security** | C (security focus) |
+| "bugs", "bug hunt", "what could break" | **Bugs** | C (correctness focus) |
+| "full", "complete", "comprehensive", "everything", "all" | **Full** | C, then M |
 
-1. Use the active workspace or repository root as `Full Repository Path`.
-2. **Diff target** — default `branch changes` (merge-base with default/base branch, including committed, staged, and unstaged). Use `uncommitted changes` only when the user asks for dirty/local/uncommitted review.
-3. **Specific PR or branch** — if the user names a PR link, PR number, or branch:
-   - Resolve to the head branch.
-   - Check out that branch locally before reviewing.
-   - If checkout is blocked, explain and ask before stashing; stash only after confirmation.
-4. For the **inline maintainability pass**, compute the diff with git (`git diff` against merge-base or uncommitted as appropriate). Do not skip the pass because subagents will run later in Full mode.
+M = maintainability pass, [references/maintainability.md](references/maintainability.md).
+C = correctness and security pass, [references/correctness-security.md](references/correctness-security.md).
 
-## Launch subagents (Security / Bugs / Full only)
+If the request is ambiguous, use **Maintainability**. Do not ask, unless the user explicitly wants to choose passes.
 
-Subagents compute their own diff. Do not pre-compute the diff for them.
+## 2. Resolve the scope
 
-### Security subagent
+1. **Repository root:** `git rev-parse --show-toplevel`.
+2. **Named PR or branch.** Check it out first: `gh pr checkout <n>`, `glab mr checkout <n>`, or `git switch <branch>`. If uncommitted work blocks the checkout, say so and ask before stashing. Stash only after the user confirms.
+3. **Base.** Use the base branch the user names. Otherwise use the default branch: `git symbolic-ref --short refs/remotes/origin/HEAD`, falling back to `main` then `master`. Then `BASE=$(git merge-base HEAD origin/<default>)`, or the local branch if there is no remote.
+4. **Diff target.** The default is **branch changes**: committed, staged and unstaged work against the merge-base, `git diff $BASE`. Add untracked files from `git ls-files --others --exclude-standard`. Use **uncommitted only** (`git diff HEAD` + untracked) when the user asks for dirty, local or uncommitted changes.
+5. **Empty diff:** say so in one sentence and stop.
+6. **Large diff** (over about 3,000 changed lines, or generated / vendored / lockfile churn): review the hand-written code. Name what you skipped and why.
 
-Launch exactly one `security-review` subagent:
+Read the full current content of every changed file, not just the hunks. Most maintainability and correctness findings live in how the change sits in its surroundings.
 
-- `readonly: true`
-- `run_in_background: false` unless the user asks for background
-- `description: "Security Review"`
-- `subagent_type: "security-review"`
+## 3. Run the passes
 
-Prompt shape:
+Write one **scope block**, the same for every pass:
 
 ```text
-Full Repository Path: <absolute repository path>
-Diff: <branch changes | uncommitted changes>
-Base Branch: <only when comparing against a known non-default base>
-Custom Instructions: <only in Full mode; see below>
+Repository: <absolute path>
+Diff: <branch changes vs <base> | uncommitted changes>
+Changed files: <list, with added / modified / deleted / renamed>
+Change intent: <one or two sentences from the PR title/body, commits, or user>
 ```
 
-### Bugbot subagent
+**If your environment can run sub-agents** (for example Claude Code's Agent/Task tool, Codex sub-agents, Cursor sub-agents or Copilot custom agents), run each requested pass in its own **read-only** sub-agent, in parallel. Give each one the scope block, its reference file's path, and this instruction: *"Read the reference file first and follow it exactly. Return findings with file:line, evidence and severity; do not edit anything."* Use whatever sub-agent type your tool provides; this skill does not depend on any named one.
 
-Launch exactly one `bugbot` subagent:
+**Otherwise** run the passes yourself, one after another: C before M in Full mode. Finish one before starting the next, and read each pass's reference file at the start of that pass.
 
-- `readonly: true`
-- `run_in_background: false` unless the user asks for background
-- `description: "Bugbot"`
-- `subagent_type: "bugbot"`
+Either way:
+- A pass that fails or returns nothing usable is retried once. Then report it as not run, with the reason. Never fill its section by guessing.
+- **Evidence rule.** Every finding names `file:line`, quotes or paraphrases the code, and for C traces the concrete failure path. If you could check something in the code (the server, the caller, the migration) and did not, check it before reporting. Unfinished research is not a finding.
+- **After** the audit, never before, if a PR exists and `gh` / `glab` is available, read its existing review comments. Fold in valid findings you missed and mark them as raised by others. Note where you agree.
+- Weight findings that two passes or reviewers raised independently more heavily. Resolve disagreements with your own reading of the code, and say so.
 
-Prompt shape:
+## 4. Report
 
-```text
-Full Repository Path: <absolute repository path>
-Diff: <branch changes | uncommitted changes | natural language>
-Base Branch: <only when comparing against a known non-default base>
-Change Description: <required only when Diff is natural language>
-Custom Instructions: <only in Full mode; see below>
-```
-
-**Full mode Custom Instructions** (append to both subagents):
-
-```text
-Also flag maintainability blockers when they affect correctness or safety: ad-hoc special-case branching in shared paths, feature logic leaking across layer boundaries, and brittle cast/optional-heavy contracts that obscure invariants. Do not replace the dedicated maintainability pass — surface only high-conviction structural issues tied to bugs or security.
-```
-
-### Subagent failure handling
-
-- Wrong invocation shape → fix and retry once immediately.
-- Bugbot cannot compute diff → retry once with `Diff: natural language` and a `Change Description` (one block per file: `<path> (added|modified|deleted|renamed)` plus bullets of what changed).
-- Other failures → retry once with the same prompt; then stop and report the blocker.
-- Empty diff → one sentence: no diff to review.
-
-### Subagent result format
-
-One line if clean; otherwise a table sorted by severity (highest first):
-
-| Severity | Location (file:line) | Finding |
-
-Do not fix findings or rerun unless the user asks.
-
-## Maintainability pass (default + Full mode)
-
-**This section is non-negotiable.** Apply it exactly for every Maintainability or Full review. Do not trade these standards for speed, brevity, or politeness.
-
-Push the reviewer to be **ambitious** about code structure. Do not merely identify local cleanup opportunities. Actively search for "code judo" moves: restructurings that preserve behavior while making the implementation dramatically simpler, smaller, more direct, and more elegant.
-
-### Core prompt
-
-> Perform a deep code quality audit of the current branch's changes.
-> Rethink how to structure / implement the changes to meaningfully improve code quality without impacting behavior.
-> Work to improve abstractions, modularity, reduce Spaghetti code, improve succinctness and legibility.
-> Be ambitious, if there is a clear path to improving the implementation that involves restructuring some of the codebase, go for it.
-> Be extremely thorough and rigorous. Measure twice, cut once.
-
-### Non-negotiable standards
-
-0. **Be ambitious about structural simplification.**
-   - Do not stop at "this could be a bit cleaner."
-   - Look for opportunities to reframe the change so that whole branches, helpers, modes, conditionals, or layers disappear entirely.
-   - Prefer the solution that makes the code feel inevitable in hindsight.
-   - Assume there is often a "code judo" move available: a re-organization that uses the existing architecture more effectively and makes the change dramatically simpler and more elegant.
-   - If you see a path to delete complexity rather than rearrange it, push hard for that path.
-
-1. **Do not let a PR push a file from under 1k lines to over 1k lines without a very strong reason.**
-   - Treat this as a strong code-quality smell by default.
-   - Prefer extracting helpers, subcomponents, modules, or local abstractions instead of letting a file sprawl past 1000 lines.
-   - If the diff crosses that threshold, explicitly ask whether the code should be decomposed first.
-   - Only waive this if there is a compelling structural reason and the resulting file is still clearly organized.
-
-2. **Do not allow random spaghetti growth in existing code.**
-   - Be highly suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows.
-   - If a change adds "weird if statements in random places", treat that as a design problem, not a stylistic nit.
-   - Prefer pushing the logic into a dedicated abstraction, helper, state machine, policy object, or separate module instead of tangling an existing path.
-   - Call out changes that make the surrounding code harder to reason about, even if they technically work.
-
-3. **Bias toward cleaning the design, not just accepting working code.**
-   - If behavior can stay the same while the structure becomes meaningfully cleaner, push for the cleaner version.
-   - Do not rubber-stamp "it works" implementations that leave the codebase messier.
-   - Strongly prefer simplifications that remove moving pieces altogether over refactors that merely spread the same complexity around.
-
-4. **Prefer direct, boring, maintainable code over hacky or magical code.**
-   - Treat brittle, ad-hoc, or "magic" behavior as a code-quality problem.
-   - Be skeptical of generic mechanisms that hide simple data-shape assumptions.
-   - Flag thin abstractions, identity wrappers, or pass-through helpers that add indirection without buying clarity.
-
-5. **Push hard on type and boundary cleanliness when they affect maintainability.**
-   - Question unnecessary optionality, `unknown`, `any`, or cast-heavy code when a clearer type boundary could exist.
-   - Prefer explicit typed models or shared contracts over loosely-shaped ad-hoc objects.
-   - If a branch relies on silent fallback to paper over an unclear invariant, ask whether the boundary should be made explicit instead.
-
-6. **Keep logic in the canonical layer and reuse existing helpers.**
-   - Call out feature logic leaking into shared paths or implementation details leaking through APIs.
-   - Prefer existing canonical utilities/helpers over bespoke one-offs.
-   - Push code toward the right package, service, or module instead of normalizing architectural drift.
-
-7. **Treat unnecessary sequential orchestration and non-atomic updates as design smells when the cleaner structure is obvious.**
-   - If independent work is serialized for no good reason, ask whether the flow should run in parallel instead.
-   - If related updates can leave state half-applied, push for a more atomic structure.
-   - Do not over-index on micro-optimizations, but do flag avoidable orchestration complexity that makes the implementation more brittle.
-
-### Primary review questions
-
-For every meaningful change, ask:
-
-- Is there a "code judo" move that would make this dramatically simpler?
-- Can this change be reframed so fewer concepts, branches, or helper layers are needed?
-- Does this improve or worsen the local architecture?
-- Did the diff add branching complexity where a better abstraction should exist?
-- Did a previously cohesive module become more coupled, more stateful, or harder to scan?
-- Is this logic living in the right file and layer?
-- Did this change enlarge a file or component past a healthy size boundary?
-- Are there repeated conditionals that signal a missing model or missing helper?
-- Is the implementation direct and legible, or does it rely on special cases and incidental control flow?
-- Is this abstraction actually earning its keep, or is it just a wrapper?
-- Did the diff introduce casts, optionality, or ad-hoc object shapes that obscure the real invariant?
-- Is this logic living in the canonical layer, or did the diff leak details across a boundary?
-- Is this orchestration more sequential or less atomic than it needs to be?
-
-### What to flag aggressively
-
-- A complicated implementation where a cleaner reframing could delete whole categories of complexity.
-- Refactors that move code around but fail to reduce the number of concepts a reader must hold in their head.
-- A file crossing 1000 lines due to the PR, especially if the new code could be split out.
-- New conditionals bolted onto unrelated code paths.
-- One-off booleans, nullable modes, or flags that complicate existing control flow.
-- Feature-specific logic leaking into general-purpose modules.
-- Generic "magic" handling that hides simple structure and makes the code harder to reason about.
-- Thin wrappers or identity abstractions that add indirection without simplifying anything.
-- Unnecessary casts, `any`, `unknown`, or optional params that muddy the real contract.
-- Copy-pasted logic instead of extracted helpers.
-- Narrow edge-case handling implemented in the middle of an already busy function.
-- Refactors that technically pass tests but make the code less modular or less readable.
-- "Temporary" branching that is likely to become permanent debt.
-- Bespoke helpers where the codebase already has a canonical utility for the job.
-- Logic added in the wrong layer/package when it should live somewhere more central.
-- Sequential async flow where obviously independent work could stay simpler and clearer with parallel execution.
-- Partial-update logic that leaves state less atomic than necessary.
-
-### Preferred remedies
-
-- Delete a whole layer of indirection rather than polishing it.
-- Reframe the state model so conditionals disappear instead of getting centralized.
-- Change the ownership boundary so the feature becomes a natural extension of an existing abstraction.
-- Turn special-case logic into a simpler default flow with fewer exceptions.
-- Extract a helper or pure function.
-- Split a large file into smaller focused modules.
-- Move feature-specific logic behind a dedicated abstraction.
-- Replace condition chains with a typed model or explicit dispatcher.
-- Separate orchestration from business logic.
-- Collapse duplicate branches into a single clearer flow.
-- Delete wrappers that do not meaningfully clarify the API.
-- Reuse the existing canonical helper instead of introducing a near-duplicate.
-- Make type boundaries more explicit so the control flow gets simpler.
-- Move the logic to the package/module/layer that already owns the concept.
-- Parallelize independent work when that also simplifies the orchestration.
-- Restructure related updates into a more atomic flow when partial state would be harder to reason about.
-
-Do not be satisfied with "maybe rename this" when the real issue is structural.
-Do not be satisfied with a merely cleaner version of the same messy idea if there is a plausible path to a much simpler idea.
-
-### Maintainability tone
-
-Be direct, serious, and demanding. Do not soften major maintainability issues into mild suggestions.
-
-Good phrases:
-
-- `this pushes the file past 1k lines. can we decompose this first?`
-- `this adds another special-case branch into an already busy flow. can we move this behind its own abstraction?`
-- `this works, but it makes the surrounding code more spaghetti. let's keep the behavior and restructure the implementation.`
-- `this feels like feature logic leaking into a shared path. can we isolate it?`
-- `this abstraction seems unnecessary. can we just keep the direct flow?`
-- `why does this need a cast / optional here? can we make the boundary more explicit instead?`
-- `this looks like a bespoke helper for something we already have elsewhere. can we reuse the canonical one?`
-- `i think there's a code-judo move here that makes this much simpler. can we reframe this so these branches disappear?`
-- `this refactor moves complexity around, but doesn't really delete it. is there a way to make the model itself simpler?`
-
-### Maintainability finding priority
-
-1. Structural code-quality regressions
-2. Missed opportunities for dramatic simplification / code-judo restructuring
-3. Spaghetti / branching complexity increases
-4. Boundary / abstraction / type-contract problems
-5. File-size and decomposition concerns
-6. Modularity and abstraction issues
-7. Legibility and maintainability concerns
-
-Prefer fewer high-conviction comments over cosmetic nits.
-
-## Unified report (Full mode)
-
-When multiple passes run, use this structure:
+Use [references/report.md](references/report.md). In short:
 
 ```markdown
-# Code Review — <branch or scope>
+# Thermo Review — <branch, PR or scope>
+**Mode:** <Maintainability | Security | Bugs | Full> · **Scope:** <diff target, base, N files> · **Passes run:** <list; any skipped, with reason>
 
-**Mode:** Full (Security + Bugs + Maintainability)
+## Correctness & Security        (Security, Bugs and Full only)
+<one line if clean, else a table: Severity · Location · Finding · Failure path>
 
-## Security
-<one-line status or findings table>
-
-## Bugs
-<one-line status or findings table>
-
-## Maintainability
-<findings using maintainability priority order; do not dilute>
+## Maintainability               (Maintainability and Full)
+<findings in the maintainability priority order; do not dilute>
 
 ## Verdict
-<combined verdict — see Approval bar>
+<Approve | Request changes>, naming the pillar(s) that failed
 ```
 
-For Maintainability-only mode, use `# Code Review — <scope>` with a **Maintainability** section and **Verdict** only.
+Prefer fewer, high-conviction findings over cosmetic nits. Never inflate severity. Reviewers who over-report get ignored.
 
-## Approval bar
+## 5. Approval bar
 
-**Maintainability** (always applies when that pass runs): do not approve merely because behavior seems correct.
-
-Blockers unless clearly justified:
-
-- structural regression or missed code-judo simplification when a path is visible
-- file pushed from below 1000 lines to above 1000 lines
-- ad-hoc branching that tangles an existing flow
+**Maintainability** (whenever M runs): do not approve because behaviour looks correct. These block unless clearly justified:
+- a structural regression, or a missed code-judo simplification when the path is visible
+- a file pushed from under 1,000 lines to over 1,000
+- ad-hoc branching tangled into an existing flow
 - feature checks scattered across shared code
-- unnecessary abstraction, wrapper, or cast-heavy contract
-- duplicated helper or logic in the wrong layer
+- an unnecessary abstraction, wrapper, or cast-heavy contract
+- a duplicated helper, or logic in the wrong layer
 
-**Security / Bugs** (when those passes run): treat Critical/High subagent findings as blockers unless the user asked for findings only.
+**Correctness & Security** (whenever C runs): Critical and High findings block, unless the user asked for findings only.
 
-**Full mode verdict:** Request changes if any pillar has blockers. Note which pillar(s) failed. Do not let clean security/bug results override a failed maintainability bar.
+**Full mode:** request changes if any pillar has a blocker, and name which. A clean correctness result never overrides a failed maintainability bar.
 
-Do not fix findings or rerun unless the user asks.
+Do not fix findings or re-run unless the user asks. When they ask for fixes, fix blockers first, keep behaviour identical for maintainability changes, and re-run the affected pass on the new diff.

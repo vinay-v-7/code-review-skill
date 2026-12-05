@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: clean-small-diff
+expected_outcome: |
+  A default (maintainability-only) review of a small, well-made change: slugify now strips diacritics
+  via NFKD normalization, with a test. The review should approve, stay short, and not invent blockers
+  or pad the report with cosmetic nits. It must not run a security or bug pass, since none was requested.
+context:
+  scaffold_script: place-files.sh
